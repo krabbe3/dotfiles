@@ -99,10 +99,26 @@ Mac without `/scratch`, the `missing zsh/.zshrc.local` notice is expected and ha
 | Target | Description |
 |--------|-------------|
 | `make install` | Run full setup (`setup_full.sh`) |
+| `make server` | Minimal server/homelab setup (`setup_full.sh --minimal`) |
 | `make docker` | Run minimal Docker setup (`setup_docker.sh`) |
 | `make validate` | Check which dotfiles are symlinked |
 | `make test` | Run shellcheck on setup scripts |
 | `make clean` | Remove all dotfile symlinks (`stow -D`) |
+
+---
+
+## Server Install
+
+For a Linux server or homelab box (no sudo needed, everything goes to `~/.local`):
+
+```bash
+git clone <repo> ~/dotfiles && cd ~/dotfiles
+make server   # = ./setup_full.sh --minimal
+```
+
+Installs Neovim, stow and the tree-sitter CLI (via cargo, which installs Rust if missing),
+backs up conflicting files, and links `nvim zsh tmux git` only. Skips lazygit, tmuxinator,
+Node, dune, kitty, ssh and `setup_credentials.sh`. Re-run after `git pull` to update.
 
 ---
 
@@ -188,7 +204,8 @@ Full workstation setup for Linux and macOS. Handles:
 - **Location independent** — `cd`s to its own directory, wherever the repo was cloned
 - **Submodules** — `git submodule update --init --recursive`
 - **Platform detection** — automatically selects Linux or macOS setup path
-- **Linux**: Installs Neovim `v0.11.5`, lazygit `v0.53.0`, GNU Stow, tmuxinator (only if `gem` exists; needed just for `dune ghola -t`) to `~/.local`; picks x86_64 or arm64 downloads by `uname -m`
+- **`--minimal`** — Linux-only server mode, see [Server Install](#server-install)
+- **Linux**: Installs Neovim `v0.12.5`, lazygit `v0.53.0`, GNU Stow, tmuxinator (only if `gem` exists; needed just for `dune ghola -t`) to `~/.local`; picks x86_64 or arm64 downloads by `uname -m`
 - **macOS**: Installs Homebrew (if missing), then `brew install neovim stow lazygit tmux tmuxinator`
 - **Version pinning** — `NVIM_TARGET` and `LAZYGIT_TARGET` variables, `brew pin neovim` on macOS
 - **Retry logic** — all curl downloads retry up to 3 times on failure

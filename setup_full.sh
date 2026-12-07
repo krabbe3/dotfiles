@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Usage: ./setup_full.sh [--minimal]
+#   --minimal  server/homelab mode (Linux only): installs Neovim, stow and the
+#              tree-sitter CLI, links only nvim zsh tmux git. Skips lazygit,
+#              tmuxinator, Node, dune, kitty, ssh and private *.local setup.
+MINIMAL=0
+for arg in "$@"; do
+    case "$arg" in
+        --minimal) MINIMAL=1 ;;
+        -h|--help) sed -n '4,7p' "$0"; exit 0 ;;
+        *) echo "Unknown option: $arg" >&2; exit 1 ;;
+    esac
+done
+
 # Run from the dotfiles directory where this script lives
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -24,6 +37,11 @@ mkdir -p "$HOME/.local/bin" "$HOME/.local/opt"
 export PATH="$HOME/.local/bin:$PATH"
 
 ###### PLATFORM DETECTION & INSTALL PACKAGES ######
+if [ "$MINIMAL" -eq 1 ] && [[ "$OSTYPE" != "linux"* ]]; then
+    echo "--minimal is meant for Linux servers; run without it on '$OSTYPE'." >&2
+    exit 1
+fi
+
 if [[ "$OSTYPE" == "darwin"* ]]; then
     echo "==> macOS detected. Using Homebrew..."
 
@@ -127,7 +145,9 @@ elif [[ "$OSTYPE" == "linux"* ]]; then
     fi
 
     # install lazygit
-    if ! command -v lazygit >/dev/null 2>&1 && [ ! -x "$HOME/.local/opt/lazygit/lazygit" ]; then
+    if [ "$MINIMAL" -eq 1 ]; then
+        echo "==> Minimal mode: skipping lazygit."
+    elif ! command -v lazygit >/dev/null 2>&1 && [ ! -x "$HOME/.local/opt/lazygit/lazygit" ]; then
         echo "==> Installing lazygit..."
         curl -fsSL --retry 3 --retry-delay 2 "https://github.com/jesseduffield/lazygit/releases/download/${LAZYGIT_TARGET}/lazygit_${LAZYGIT_TARGET#v}_Linux_${LAZYGIT_ARCH}.tar.gz" -o "$HOME/.local/opt/lazygit.tar.gz"
         mkdir -p "$HOME/.local/opt/lazygit"
@@ -158,9 +178,10 @@ elif [[ "$OSTYPE" == "linux"* ]]; then
         echo "==> GNU Stow already installed, skipping."
     fi
 
-    #install tmuxinator
     # install tmuxinator
-    if ! command -v tmuxinator >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/tmuxinator" ]; then
+    if [ "$MINIMAL" -eq 1 ]; then
+        echo "==> Minimal mode: skipping tmuxinator."
+    elif ! command -v tmuxinator >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/tmuxinator" ]; then
         if command -v gem >/dev/null 2>&1; then
             echo "==> Installing tmuxinator to ~/.local/bin..."
             mkdir -p "$HOME/.local/bin"
@@ -188,14 +209,18 @@ elif [[ "$OSTYPE" == "linux"* ]]; then
     fi
 
     # install Node.js via nvm (nvm is a shell function, so check its install dir)
-    if [ ! -s "$HOME/.nvm/nvm.sh" ]; then
+    if [ "$MINIMAL" -eq 1 ]; then
+        echo "==> Minimal mode: skipping nvm/Node.js."
+    elif [ ! -s "$HOME/.nvm/nvm.sh" ]; then
         echo "==> Installing nvm..."
         curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
         export NVM_DIR="$HOME/.nvm"
         [ -s "$NVM_DIR/nvm.sh" ] && source "$NVM_DIR/nvm.sh"
     fi
 
-    if ! command -v node >/dev/null 2>&1; then
+    if [ "$MINIMAL" -eq 1 ]; then
+        :
+    elif ! command -v node >/dev/null 2>&1; then
         echo "==> Installing Node.js (LTS)..."
         export NVM_DIR="$HOME/.nvm"
         [ -s "$NVM_DIR/nvm.sh" ] && source "$NVM_DIR/nvm.sh"
@@ -211,7 +236,9 @@ fi
 ###### DUNE SANDBOX LAUNCHER ######
 DUNE_BIN="$SCRIPT_DIR/dune/bin/dune"
 
-if [ -f "$DUNE_BIN" ]; then
+if [ "$MINIMAL" -eq 1 ]; then
+    echo "==> Minimal mode: skipping dune launcher."
+elif [ -f "$DUNE_BIN" ]; then
     echo "Configuring dune launcher..."
     chmod +x "$SCRIPT_DIR/dune/bin/"*
     mkdir -p "$HOME/.local/bin"
@@ -220,14 +247,18 @@ if [ -f "$DUNE_BIN" ]; then
 fi
 
 # Initialize dune sandbox .env if not present
-if [ ! -f "$SCRIPT_DIR/dune/sandboxes/mentat/.env" ]; then
+if [ "$MINIMAL" -eq 0 ] && [ ! -f "$SCRIPT_DIR/dune/sandboxes/mentat/.env" ]; then
     echo "Creating dune sandbox .env from template..."
     cp "$SCRIPT_DIR/dune/sandboxes/mentat/.env.example" "$SCRIPT_DIR/dune/sandboxes/mentat/.env"
     echo "Created dune/sandboxes/mentat/.env - edit to add API keys"
 fi
 
 ###### CREATE SOFTLINKS ######
-PROGRAMS=(nvim zsh ssh git kitty tmux lazygit)
+if [ "$MINIMAL" -eq 1 ]; then
+    PROGRAMS=(nvim zsh tmux git)
+else
+    PROGRAMS=(nvim zsh ssh git kitty tmux lazygit)
+fi
 OLD_DOTFILES="$SCRIPT_DIR/backups/dotfile_bk_$(date -u +"%Y%m%d%H%M%S")"
 
 # Move $HOME/<path> into the backup dir, keeping its relative path
@@ -268,6 +299,9 @@ backup_conflicts() {
 # ~/.gitconfig overrides ~/.config/git/config, so move it out of the way
 [ -e "$HOME/.gitconfig" ] && backup_path ".gitconfig"
 mkdir -p ~/.vim/undodir
+# A real ~/.config stops stow from folding it into a link to the first
+# package's .config, which later packages would then back up as a conflict
+mkdir -p "$HOME/.config"
 
 if [ -d ~/.zprezto/runcoms ]; then
     for f in ~/.zprezto/runcoms/z*; do
@@ -299,20 +333,26 @@ fi
 ###### MACHINE-LOCAL CONFIG ######
 # Untracked *.local files hold private hosts/identity; templates sit next to them.
 # setup_credentials.sh (gitignored, copied by hand) creates and links them.
-if [ -f "$SCRIPT_DIR/setup_credentials.sh" ]; then
+if [ "$MINIMAL" -eq 0 ] && [ -f "$SCRIPT_DIR/setup_credentials.sh" ]; then
     echo "==> Running setup_credentials.sh..."
     DOTFILES="$SCRIPT_DIR" bash "$SCRIPT_DIR/setup_credentials.sh"
 fi
+LOCAL_DIRS=()
+for p in ssh git zsh; do
+    [[ " ${PROGRAMS[*]} " == *" $p "* ]] && LOCAL_DIRS+=("$SCRIPT_DIR/$p")
+done
 while IFS= read -r example; do
     local_file="${example%.example}"
     [ -f "$local_file" ] || echo "  ! missing ${local_file#"$SCRIPT_DIR"/} (copy from ${example#"$SCRIPT_DIR"/} and fill in)"
-done < <(find "$SCRIPT_DIR/ssh" "$SCRIPT_DIR/git" "$SCRIPT_DIR/zsh" -name '*.local.example' -not -path '*/.git/*')
+done < <(find "${LOCAL_DIRS[@]}" -name '*.local.example' -not -path '*/.git/*')
 
 ###### VALIDATION ######
 echo ""
 echo "==> Validating setup..."
 FAILED=0
-for tool in nvim stow lazygit; do
+TOOLS=(nvim stow lazygit)
+[ "$MINIMAL" -eq 1 ] && TOOLS=(nvim stow)
+for tool in "${TOOLS[@]}"; do
     if command -v "$tool" >/dev/null 2>&1; then
         echo "  ✓ $tool found at $(command -v $tool)"
     else

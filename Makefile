@@ -1,7 +1,10 @@
-.PHONY: install docker validate test clean
+.PHONY: install server docker validate test clean
 
 install:
 	@./setup_full.sh
+
+server:
+	@./setup_full.sh --minimal
 
 docker:
 	@./setup_docker.sh
